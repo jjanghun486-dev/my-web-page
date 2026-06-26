@@ -1,0 +1,794 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>가압경수형(PWR) 원자로 시뮬레이터</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        /* 커스텀 CSS 변수 - JS를 통해 제어됨 */
+        :root {
+            --heat-opacity: 0.5;
+            --heat-speed: 2s;
+            --heat-scale-min: 0.95;
+            --heat-scale-max: 1.05;
+        }
+
+        body {
+            font-family: 'Pretendard', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+            background-color: #020617; /* slate-950 */
+            color: #e2e8f0;
+        }
+
+        /* SVG 인터랙션 스타일 */
+        .interactive-part {
+            cursor: pointer;
+            transition: all 0.3s ease;
+        }
+        
+        .interactive-part:hover {
+            filter: drop-shadow(0 0 12px rgba(255, 255, 255, 0.4));
+            stroke: rgba(255, 255, 255, 0.8);
+            stroke-width: 2px;
+        }
+
+        .active-part {
+            filter: drop-shadow(0 0 15px rgba(255, 255, 255, 0.6));
+            stroke: #fff;
+            stroke-width: 3px;
+        }
+
+        /* 열 에너지(핵분열) 애니메이션 */
+        @keyframes pulse-heat {
+            0%, 100% { 
+                opacity: calc(var(--heat-opacity) * 0.6); 
+                transform: scale(var(--heat-scale-min)); 
+            }
+            50% { 
+                opacity: var(--heat-opacity); 
+                transform: scale(var(--heat-scale-max)); 
+            }
+        }
+
+        .heat-glow {
+            transform-origin: 250px 430px; /* SVG 내부 중심점 */
+            animation: pulse-heat var(--heat-speed) infinite ease-in-out;
+        }
+
+        /* 제어봉 트랜지션 (부드러운 슬라이더 이동) */
+        #control-rods-group {
+            transition: transform 0.1s linear;
+        }
+
+        /* 냉각재 색상 트랜지션 (붕산 농도에 따른 색상 변화) */
+        #coolant-fluid {
+            transition: fill 0.3s ease;
+        }
+
+        /* 우라늄 펠렛 CSS 효과 */
+        .pellet-container {
+            perspective: 1000px;
+            margin: 30px auto;
+        }
+
+        .uranium-pellet {
+            width: 60px;
+            height: 90px;
+            background: linear-gradient(135deg, #22c55e, #14532d, #16a34a);
+            border-radius: 12px;
+            position: relative;
+            box-shadow: 0 0 25px rgba(34, 197, 94, 0.6), inset 0 0 15px rgba(134, 239, 172, 0.4);
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            overflow: hidden;
+            transform: rotateY(-15deg) rotateX(10deg);
+            transform-style: preserve-3d;
+        }
+
+        .uranium-pellet::before {
+            content: 'U-235';
+            color: rgba(255, 255, 255, 0.8);
+            font-weight: 800;
+            font-size: 0.9rem;
+            letter-spacing: 1px;
+            text-shadow: 0 0 5px rgba(0,0,0,0.5);
+            z-index: 2;
+        }
+
+        .uranium-pellet::after {
+            content: '';
+            position: absolute;
+            top: 0; left: -150%; width: 50%; height: 100%;
+            background: linear-gradient(to right, rgba(255,255,255,0), rgba(255,255,255,0.6), rgba(255,255,255,0));
+            transform: skewX(-20deg);
+            animation: shine 3s infinite;
+            z-index: 1;
+        }
+
+        @keyframes shine {
+            0% { left: -150%; }
+            20% { left: 200%; }
+            100% { left: 200%; }
+        }
+        
+        /* 커스텀 슬라이더 스타일 */
+        input[type=range] {
+            -webkit-appearance: none;
+            width: 100%;
+            background: transparent;
+        }
+        input[type=range]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            height: 20px;
+            width: 20px;
+            border-radius: 50%;
+            background: #cbd5e1;
+            cursor: pointer;
+            border: 2px solid #fff;
+            box-shadow: 0 0 10px rgba(0,0,0,0.5);
+            margin-top: -8px;
+        }
+        input[type=range]::-webkit-slider-runnable-track {
+            width: 100%;
+            height: 6px;
+            cursor: pointer;
+            background: #334155;
+            border-radius: 4px;
+        }
+        input[type=range]:focus {
+            outline: none;
+        }
+
+        /* 페이드인 애니메이션 */
+        .animate-fade-in {
+            animation: fadeIn 0.3s ease-out forwards;
+        }
+        @keyframes fadeIn {
+            from { opacity: 0; transform: translateY(5px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+
+        /* --- 신규 추가 애니메이션 (계통 흐름 및 발전) --- */
+        
+        /* 1차/2차 계통 흐름 애니메이션 */
+        .flow-dash {
+            stroke-dasharray: 12;
+            animation: flow-move var(--flow-speed, 1s) linear infinite;
+        }
+        .flow-reverse {
+            animation-direction: reverse;
+        }
+        @keyframes flow-move {
+            from { stroke-dashoffset: 24; }
+            to { stroke-dashoffset: 0; }
+        }
+
+        /* 터빈 회전 애니메이션 */
+        .spin-origin {
+            transform-origin: center;
+            transform-box: fill-box;
+        }
+        .animate-spin-slow {
+            animation: spin var(--turbine-speed, 2s) linear infinite;
+        }
+        @keyframes spin {
+            from { transform: rotate(0deg); }
+            to { transform: rotate(360deg); }
+        }
+
+        /* 전기 흐름 (송전선) */
+        .elec-pulse {
+            stroke-dasharray: 5 15;
+            animation: elec-flow var(--elec-speed, 1s) linear infinite;
+            opacity: var(--elec-opacity, 0.5);
+        }
+        @keyframes elec-flow {
+            from { stroke-dashoffset: 20; }
+            to { stroke-dashoffset: 0; }
+        }
+
+        /* 송전탑/도시 전구 빛남 */
+        .power-glow {
+            filter: drop-shadow(0 0 var(--glow-radius, 5px) rgba(250, 204, 21, var(--elec-opacity, 0.5)));
+            transition: all 0.3s;
+        }
+    </style>
+</head>
+<body class="flex flex-col h-screen overflow-hidden">
+
+    <!-- 헤더 -->
+    <header class="w-full bg-slate-900 border-b border-slate-800 p-3 text-center z-10 shadow-md">
+        <h1 class="text-xl font-bold text-blue-400 tracking-wide">PWR 가압경수형 원자로 구조 및 실시간 제어 시뮬레이션</h1>
+        <p class="text-xs text-slate-400 mt-1">2가지 출력 제어 조건(제어봉, 붕산 농도) 연동 모델</p>
+    </header>
+
+    <!-- 메인 컨텐츠 영역 -->
+    <main class="flex-1 flex flex-col md:flex-row p-4 gap-4 overflow-hidden">
+        
+        <!-- 좌측: 원자로 다이어그램 (SVG) -->
+        <section class="w-full md:w-1/2 lg:w-7/12 bg-slate-900 rounded-2xl border border-slate-800 p-2 flex justify-center items-center relative shadow-2xl overflow-hidden">
+            <!-- SVG viewBox를 가로로 대폭 확장하여 2차계통까지 포함 -->
+            <svg id="reactor-svg" viewBox="0 0 1100 700" class="w-full h-full max-h-[90vh] drop-shadow-2xl">
+                <defs>
+                    <!-- 열 그라데이션 -->
+                    <radialGradient id="heat-grad" cx="50%" cy="50%" r="50%">
+                        <stop offset="0%" stop-color="#ef4444" stop-opacity="1" />
+                        <stop offset="60%" stop-color="#f97316" stop-opacity="0.6" />
+                        <stop offset="100%" stop-color="#ef4444" stop-opacity="0" />
+                    </radialGradient>
+                    
+                    <!-- 압력용기 클리핑 마스크 -->
+                    <clipPath id="vessel-clip">
+                        <rect x="110" y="80" width="280" height="540" rx="140" />
+                    </clipPath>
+
+                    <!-- 증기발생기 클리핑 마스크 -->
+                    <clipPath id="sg-clip">
+                        <rect x="520" y="100" width="160" height="400" rx="80" />
+                    </clipPath>
+                </defs>
+
+                <!-- ================= [1] 추가: 계통 배관 및 흐름 ================= -->
+                <!-- 1차 계통 (고온관: 원자로 -> 증기발생기) -->
+                <path d="M380,200 L550,200" fill="none" stroke="#ef4444" stroke-width="30" stroke-linecap="round"/>
+                <path d="M380,200 L550,200" fill="none" stroke="#fca5a5" stroke-width="8" class="flow-dash"/>
+                
+                <!-- 1차 계통 (저온관: 증기발생기 -> 냉각재 펌프 -> 원자로) -->
+                <path d="M550,550 L380,550" fill="none" stroke="#3b82f6" stroke-width="30" stroke-linecap="round"/>
+                <path d="M550,550 L380,550" fill="none" stroke="#93c5fd" stroke-width="8" class="flow-dash"/>
+
+                <!-- 2차 계통 (증기관: 증기발생기 -> 터빈) -->
+                <path d="M600,100 L600,50 L850,50 L850,150" fill="none" stroke="#f1f5f9" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"/>
+                <path d="M600,100 L600,50 L850,50 L850,150" fill="none" stroke="#94a3b8" stroke-width="6" class="flow-dash"/>
+
+                <!-- 2차 계통 (급수관: 복수기 -> 증기발생기) -->
+                <path d="M850,450 L850,500 L600,500 L600,450" fill="none" stroke="#0284c7" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"/>
+                <path d="M850,450 L850,500 L600,500 L600,450" fill="none" stroke="#7dd3fc" stroke-width="6" class="flow-dash flow-reverse"/>
+
+                <!-- ================= [2] 기존: 1차계통 원자로 본체 ================= -->
+                <rect x="100" y="70" width="300" height="560" rx="150" fill="#1e293b" stroke="#475569" stroke-width="16"/>
+                <rect x="110" y="80" width="280" height="540" rx="140" fill="#0f172a" />
+
+                <!-- 냉각재 (물 + 붕산) -->
+                <g class="interactive-part" id="part-coolant" onclick="handlePartClick('coolant')">
+                    <rect id="coolant-fluid" x="0" y="0" width="500" height="700" fill="#0284c7" fill-opacity="0.4" clip-path="url(#vessel-clip)"/>
+                    <circle cx="180" cy="550" r="4" fill="#bae6fd" opacity="0.6"><animate attributeName="cy" values="550;100" dur="4s" repeatCount="indefinite"/><animate attributeName="opacity" values="0;0.6;0" dur="4s" repeatCount="indefinite"/></circle>
+                    <circle cx="320" cy="500" r="5" fill="#bae6fd" opacity="0.6"><animate attributeName="cy" values="500;80" dur="3.5s" repeatCount="indefinite"/><animate attributeName="opacity" values="0;0.6;0" dur="3.5s" repeatCount="indefinite"/></circle>
+                    <circle cx="250" cy="580" r="3" fill="#bae6fd" opacity="0.6"><animate attributeName="cy" values="580;120" dur="5s" repeatCount="indefinite"/><animate attributeName="opacity" values="0;0.6;0" dur="5s" repeatCount="indefinite"/></circle>
+                </g>
+
+                <circle id="heat-glow" class="heat-glow" cx="250" cy="430" r="160" fill="url(#heat-grad)" clip-path="url(#vessel-clip)" style="pointer-events: none; mix-blend-mode: screen;" />
+
+                <!-- 핵연료 집합체 -->
+                <g id="part-fuel" class="interactive-part" onclick="handlePartClick('fuel')">
+                    <rect x="140" y="520" width="220" height="15" fill="#475569" rx="4"/>
+                    <rect x="155" y="320" width="30" height="200" fill="#f59e0b" rx="4"/>
+                    <rect x="195" y="320" width="30" height="200" fill="#f59e0b" rx="4"/>
+                    <rect x="235" y="320" width="30" height="200" fill="#f59e0b" rx="4"/>
+                    <rect x="275" y="320" width="30" height="200" fill="#f59e0b" rx="4"/>
+                    <rect x="315" y="320" width="30" height="200" fill="#f59e0b" rx="4"/>
+                </g>
+
+                <!-- 제어봉 구동 장치 및 제어봉 -->
+                <g id="control-rods-group" class="interactive-part" onclick="handlePartClick('rods')" style="transform: translateY(140px);">
+                    <path d="M210,30 L290,30 L300,90 L200,90 Z" fill="#64748b" />
+                    <rect x="160" y="80" width="180" height="12" fill="#94a3b8" rx="6"/>
+                    <rect x="166" y="92" width="8" height="240" fill="#cbd5e1" rx="4"/>
+                    <rect x="206" y="92" width="8" height="240" fill="#cbd5e1" rx="4"/>
+                    <rect x="246" y="92" width="8" height="240" fill="#cbd5e1" rx="4"/>
+                    <rect x="286" y="92" width="8" height="240" fill="#cbd5e1" rx="4"/>
+                    <rect x="326" y="92" width="8" height="240" fill="#cbd5e1" rx="4"/>
+                </g>
+
+                <!-- 상단 덮개 라인 -->
+                <path d="M125,120 Q250,50 375,120" fill="none" stroke="#475569" stroke-width="6" stroke-linecap="round"/>
+
+                <!-- ================= [3] 추가: 증기발생기 (Steam Generator) ================= -->
+                <g id="part-steamgen" class="interactive-part" onclick="handlePartClick('steamgen')">
+                    <!-- 외벽 -->
+                    <rect x="520" y="100" width="160" height="400" rx="80" fill="#1e293b" stroke="#475569" stroke-width="12"/>
+                    <rect x="530" y="110" width="140" height="380" rx="70" fill="#0f172a" />
+                    <!-- 내부 U자관 (1차 계통) -->
+                    <path d="M570,550 L570,250 Q570,200 600,200 Q630,200 630,250 L630,550" fill="none" stroke="#ef4444" stroke-width="10"/>
+                    <!-- 내부 물 (2차 계통) -->
+                    <rect x="530" y="300" width="140" height="190" fill="#0ea5e9" fill-opacity="0.4" clip-path="url(#sg-clip)" style="border-bottom-left-radius: 70px; border-bottom-right-radius: 70px;"/>
+                    <!-- 증기 구름 효과 -->
+                    <circle cx="560" cy="180" r="20" fill="#f1f5f9" opacity="0.3"/>
+                    <circle cx="610" cy="220" r="30" fill="#f1f5f9" opacity="0.2"/>
+                    <circle cx="640" cy="160" r="25" fill="#f1f5f9" opacity="0.3"/>
+                </g>
+
+                <!-- ================= [4] 추가: 터빈, 복수기 및 발전기 ================= -->
+                <g id="part-turbine" class="interactive-part" onclick="handlePartClick('turbine')">
+                    <!-- 복수기 (Condenser) -->
+                    <rect x="750" y="350" width="200" height="100" rx="20" fill="#1e293b" stroke="#334155" stroke-width="8"/>
+                    <!-- 외부 해수 냉각 배관 -->
+                    <path d="M720,400 L980,400" fill="none" stroke="#0ea5e9" stroke-width="15" opacity="0.5"/>
+                    <path d="M720,400 L980,400" fill="none" stroke="#e0f2fe" stroke-width="4" stroke-dasharray="10" class="flow-dash"/>
+                    <text x="730" y="390" fill="#94a3b8" font-size="12" font-weight="bold">해수(냉각수)</text>
+                    
+                    <!-- 터빈 하우징 -->
+                    <polygon points="780,120 920,100 920,300 780,280" fill="#334155" stroke="#475569" stroke-width="6"/>
+                    
+                    <!-- 터빈 날개 (회전 애니메이션 적용) -->
+                    <g class="spin-origin animate-spin-slow">
+                        <!-- 중심 위치: (850, 200) -->
+                        <circle cx="850" cy="200" r="40" fill="#64748b"/>
+                        <rect x="845" y="120" width="10" height="80" fill="#94a3b8"/>
+                        <rect x="845" y="200" width="10" height="80" fill="#94a3b8"/>
+                        <rect x="770" y="195" width="80" height="10" fill="#94a3b8"/>
+                        <rect x="850" y="195" width="80" height="10" fill="#94a3b8"/>
+                        <!-- 대각선 날개 -->
+                        <polygon points="850,200 795,145 805,135" fill="#cbd5e1"/>
+                        <polygon points="850,200 905,255 895,265" fill="#cbd5e1"/>
+                        <polygon points="850,200 905,145 895,135" fill="#cbd5e1"/>
+                        <polygon points="850,200 795,255 805,265" fill="#cbd5e1"/>
+                    </g>
+                    <!-- 터빈 축 -->
+                    <rect x="835" y="190" width="170" height="20" fill="#475569" rx="5"/>
+
+                    <!-- 발전기 (Generator) -->
+                    <rect x="940" y="150" width="100" height="100" rx="10" fill="#b45309" stroke="#78350f" stroke-width="8"/>
+                    <text x="960" y="205" fill="#fde68a" font-weight="bold" font-size="16">발전기</text>
+                    <path d="M960,170 L1020,170 M960,230 L1020,230" stroke="#78350f" stroke-width="4"/>
+                </g>
+
+                <!-- ================= [5] 추가: 전력망 송전 ================= -->
+                <g id="part-grid" class="interactive-part" onclick="handlePartClick('turbine')">
+                    <!-- 전선 (발전기 -> 송전탑) -->
+                    <path d="M990,150 Q1010,70 1060,90" fill="none" stroke="#475569" stroke-width="6"/>
+                    <path d="M990,150 Q1010,70 1060,90" fill="none" stroke="#facc15" stroke-width="4" class="elec-pulse"/>
+                    
+                    <!-- 송전탑 -->
+                    <polygon points="1060,90 1050,250 1070,250" fill="none" stroke="#94a3b8" stroke-width="4"/>
+                    <line x1="1040" y1="130" x2="1080" y2="130" stroke="#94a3b8" stroke-width="4"/>
+                    <line x1="1035" y1="180" x2="1085" y2="180" stroke="#94a3b8" stroke-width="4"/>
+                    <polygon points="1060,90 1040,130 1080,130" fill="none" stroke="#cbd5e1" stroke-width="2"/>
+                    
+                    <!-- 전기 공급 아이콘 (도시/가정) -->
+                    <circle cx="1060" cy="50" r="25" fill="#1e293b" stroke="#eab308" stroke-width="3" class="power-glow"/>
+                    <path d="M1060,35 L1055,50 L1065,50 L1060,65" stroke="#facc15" stroke-width="3" fill="none" stroke-linecap="round"/>
+                    <text x="1035" y="90" fill="#eab308" font-size="12" font-weight="bold" class="power-glow">전기 공급</text>
+                </g>
+            </svg>
+            
+            <div class="absolute bottom-4 left-1/2 transform -translate-x-1/2 bg-black/60 backdrop-blur-sm px-4 py-2 rounded-full text-xs text-slate-300 border border-slate-700 whitespace-nowrap pointer-events-none">
+                다이어그램 부품을 클릭하면 하단 패널에 상세 정보가 표시됩니다
+            </div>
+        </section>
+
+        <!-- 우측: 모니터링 & 제어 패널 -->
+        <section class="w-full md:w-1/2 lg:w-5/12 flex flex-col gap-4 overflow-hidden">
+            
+            <!-- 상단: 실시간 출력 모니터 (항상 표시) -->
+            <div class="bg-slate-900 rounded-2xl border border-slate-800 p-5 shadow-xl flex flex-col h-2/5 min-h-[220px]">
+                <div class="flex justify-between items-end mb-2">
+                    <div>
+                        <h2 class="text-sm font-bold text-slate-400 flex items-center gap-2">
+                            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"></path></svg>
+                            실시간 원자로 출력
+                        </h2>
+                        <p class="text-[10px] text-slate-500 mt-1">제어봉 위치 + 붕산 농도 복합 연산 모델</p>
+                    </div>
+                    <div class="text-right">
+                        <span id="power-display-value" class="text-4xl font-extrabold text-blue-400 font-mono transition-colors">50</span>
+                        <span class="text-lg text-slate-500">%</span>
+                    </div>
+                </div>
+
+                <!-- 프로그레스 바 -->
+                <div class="w-full h-3 bg-slate-950 rounded-full overflow-hidden mb-4 border border-slate-800/50 shadow-inner relative">
+                    <div id="power-progress-bar" class="h-full bg-blue-500 w-1/2 transition-all duration-100 ease-linear"></div>
+                    <!-- 경고 마커 라인 (90% 이상) -->
+                    <div class="absolute top-0 right-[10%] h-full w-0.5 bg-red-500/50"></div>
+                </div>
+
+                <!-- 캔버스 실시간 차트 -->
+                <div class="flex-1 w-full bg-slate-950 rounded-xl relative overflow-hidden border border-slate-800/80 p-2">
+                    <canvas id="power-chart" class="w-full h-full absolute inset-0"></canvas>
+                    <div class="absolute top-1 left-2 text-[9px] text-slate-500">출력 트렌드 (최근 15초)</div>
+                </div>
+            </div>
+
+            <!-- 하단: 상세 정보 & 조작 패널 (클릭 시 변경) -->
+            <div class="bg-slate-900 rounded-2xl border border-slate-800 p-6 shadow-xl flex-1 flex flex-col overflow-y-auto relative">
+                <!-- 홈 버튼 (전체 제어반으로 돌아가기) -->
+                <button onclick="handlePartClick('initial')" class="absolute top-4 right-4 text-xs bg-slate-800 hover:bg-slate-700 text-slate-300 px-3 py-1.5 rounded-lg border border-slate-700 transition-colors flex items-center gap-1 z-10">
+                    <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6"></path></svg>
+                    통합 제어반
+                </button>
+
+                <div id="info-content" class="h-full flex flex-col transition-opacity duration-200">
+                    <!-- 내용은 JS를 통해 주입됨 -->
+                </div>
+            </div>
+        </section>
+    </main>
+
+    <script>
+        // --- 1. 상태 모델링 ---
+        const state = {
+            rodValue: 50,       // 제어봉 위치 (0: 완전 삽입/정지 ~ 100: 완전 인출/가동)
+            boronValue: 50,     // 붕산 농도 (0: 고농도/출력 억제 ~ 100: 저농도/출력 상승)
+            currentPower: 50,   // 현재 출력 (0 ~ 100%) - 두 값의 조합으로 서서히 이동
+            history: new Array(150).fill(50), // 차트를 위한 출력 히스토리 (60fps 기준 약 2.5초치, 실시간 렌더링시 프레임 스킵으로 조정)
+            currentView: 'initial'
+        };
+
+        // UI 템플릿 팩토리 (상태를 반영하여 HTML 생성)
+        const getTemplates = () => ({
+            initial: `
+                <div class="animate-fade-in flex flex-col h-full">
+                    <div class="mb-4">
+                        <span class="inline-block px-3 py-1 rounded-full bg-indigo-900/40 text-indigo-400 text-xs font-bold border border-indigo-800">Main Control Room</span>
+                        <h2 class="text-2xl font-extrabold text-white mt-2">통합 반응도 제어반</h2>
+                        <p class="text-slate-400 text-sm mt-2">원자로의 출력은 아래 2가지 주요 조건에 의해 결정됩니다. 슬라이더를 조작하여 실시간 출력 변화를 관찰하세요.</p>
+                    </div>
+
+                    <div class="flex-1 flex flex-col gap-4 justify-center">
+                        <!-- 제어 조건 1: 제어봉 -->
+                        <div class="bg-slate-800/50 p-4 rounded-xl border border-slate-700/50">
+                            <label class="flex justify-between text-sm font-semibold text-slate-200 mb-3">
+                                <span>1. 제어봉 인출 위치 (즉각적 제어)</span>
+                                <span class="text-slate-400">${state.rodValue}%</span>
+                            </label>
+                            <div class="flex items-center gap-3">
+                                <span class="text-xs text-slate-500">삽입</span>
+                                <input type="range" min="0" max="100" value="${state.rodValue}" oninput="updateInput('rod', this.value)" class="flex-1">
+                                <span class="text-xs text-slate-500">인출</span>
+                            </div>
+                        </div>
+
+                        <!-- 제어 조건 2: 붕산 농도 -->
+                        <div class="bg-slate-800/50 p-4 rounded-xl border border-slate-700/50">
+                            <label class="flex justify-between text-sm font-semibold text-slate-200 mb-3">
+                                <span>2. 냉각재 붕산 농도 (장기적/서서히 제어)</span>
+                                <span class="text-slate-400">${100 - state.boronValue}%</span>
+                            </label>
+                            <div class="flex items-center gap-3">
+                                <span class="text-xs text-slate-500">고농도</span>
+                                <input type="range" min="0" max="100" value="${state.boronValue}" oninput="updateInput('boron', this.value)" class="flex-1">
+                                <span class="text-xs text-slate-500">저농도</span>
+                            </div>
+                            <p class="text-[10px] text-slate-500 mt-2">* 붕산은 중성자를 잘 흡수하므로 농도가 높을수록 출력이 떨어집니다.</p>
+                        </div>
+                    </div>
+                </div>
+            `,
+            rods: `
+                <div class="animate-fade-in h-full flex flex-col">
+                    <div class="mb-4">
+                        <span class="inline-block px-3 py-1 rounded-full bg-slate-700 text-slate-300 text-xs font-bold border border-slate-600">Control Rods</span>
+                        <h2 class="text-2xl font-extrabold text-white mt-2">제어봉 집합체</h2>
+                        <p class="text-slate-300 text-sm leading-relaxed mt-2">
+                            중성자를 강력하게 흡수하는 은, 인듐, 카드뮴 합금으로 만들어집니다. 노심에 삽입/인출하며 연쇄 반응 속도를 <strong>가장 빠르고 즉각적으로 제어</strong>합니다.
+                        </p>
+                    </div>
+                    
+                    <div class="bg-slate-800 p-5 rounded-xl border border-slate-700 mt-auto">
+                        <label class="flex justify-between items-center mb-4 text-sm font-semibold text-slate-200">
+                            <span>제어봉 위치 수동 조작</span>
+                            <span class="text-blue-400">${state.rodValue}% 인출됨</span>
+                        </label>
+                        <div class="flex items-center gap-4">
+                            <span class="text-xs text-slate-400">삽입</span>
+                            <input type="range" min="0" max="100" value="${state.rodValue}" oninput="updateInput('rod', this.value, true)" class="flex-1">
+                            <span class="text-xs text-slate-400">인출</span>
+                        </div>
+                    </div>
+                </div>
+            `,
+            coolant: `
+                <div class="animate-fade-in h-full flex flex-col">
+                    <div class="mb-4">
+                        <span class="inline-block px-3 py-1 rounded-full bg-blue-900/50 text-blue-400 text-xs font-bold border border-blue-800">Coolant & Chemical Shim</span>
+                        <h2 class="text-2xl font-extrabold text-white mt-2">냉각재 및 붕산(Boric Acid)</h2>
+                        <p class="text-slate-300 text-sm leading-relaxed mt-2">
+                            원자로의 열을 식히는 물(경수)에 <strong>'붕산'</strong>을 섞어 화학적 제어를 수행합니다. 제어봉이 미세 조정을 한다면, 붕산 농도는 연료가 소모되는 장기간에 걸쳐 <strong>크고 완만한 반응도를 제어</strong>합니다.
+                        </p>
+                    </div>
+
+                    <div class="bg-slate-800 p-5 rounded-xl border border-slate-700 mt-auto">
+                        <label class="flex justify-between items-center mb-4 text-sm font-semibold text-slate-200">
+                            <span>붕산 농도 조절 (Chemical Shim)</span>
+                            <span class="text-blue-400">농도 ${100 - state.boronValue}%</span>
+                        </label>
+                        <div class="flex items-center gap-4">
+                            <span class="text-xs text-slate-400">농도 증가<br>(출력 감소)</span>
+                            <input type="range" min="0" max="100" value="${state.boronValue}" oninput="updateInput('boron', this.value, true)" class="flex-1">
+                            <span class="text-xs text-slate-400 text-right">희석/농도 감소<br>(출력 상승)</span>
+                        </div>
+                    </div>
+                </div>
+            `,
+            fuel: `
+                <div class="animate-fade-in">
+                    <span class="inline-block px-3 py-1 rounded-full bg-orange-900/50 text-orange-400 text-xs font-bold mb-2 border border-orange-800">Fuel Assembly</span>
+                    <h2 class="text-2xl font-extrabold text-white mb-3">핵연료 집합체</h2>
+                    <p class="text-slate-300 text-sm leading-relaxed mb-4">
+                        원자로의 심장부. 우라늄-235가 중성자와 충돌해 분열하며 막대한 에너지를 뿜어냅니다. 제어봉과 붕산이 주변의 중성자를 먹어치우며 이 폭발적인 반응을 안전하게 조절합니다.
+                    </p>
+                    
+                    <div class="bg-slate-950 p-5 rounded-xl border border-slate-800 flex flex-col items-center">
+                        <p class="text-xs text-slate-400 mb-2">우라늄 펠렛(Uranium Pellet) 모식도</p>
+                        <div class="pellet-container scale-75 my-0">
+                            <div class="uranium-pellet"></div>
+                        </div>
+                        <p class="text-[11px] text-slate-500 text-center mt-3">작은 펠렛 1개가 석탄 3톤에 해당하는 에너지를 냅니다.</p>
+                    </div>
+                </div>
+            `,
+            steamgen: `
+                <div class="animate-fade-in h-full flex flex-col">
+                    <div class="mb-4">
+                        <span class="inline-block px-3 py-1 rounded-full bg-emerald-900/50 text-emerald-400 text-xs font-bold border border-emerald-800">Steam Generator</span>
+                        <h2 class="text-2xl font-extrabold text-white mt-2">증기발생기 (1, 2차 계통 분리)</h2>
+                        <p class="text-slate-300 text-sm leading-relaxed mt-2">
+                            원자로에서 가열된 1차 계통의 뜨거운 물이 수천 개의 U자형 세관을 지납니다. 이때 바깥쪽의 2차 계통 물을 끓여 <strong>방사능 누출 없이 순수한 증기만</strong>을 터빈으로 보냅니다.
+                        </p>
+                    </div>
+                    <div class="bg-slate-800/50 p-5 rounded-xl border border-slate-700 mt-4 flex-1">
+                        <ul class="space-y-3 text-slate-300 text-sm">
+                            <li class="flex items-start">
+                                <strong class="text-red-400 w-24 shrink-0">1차 계통 (적/청)</strong>
+                                <span>원자로를 식히고 나온 방사성을 띤 고온·고압의 물. 증기발생기 안에서 열만 전달하고 다시 원재로로 돌아갑니다.</span>
+                            </li>
+                            <li class="flex items-start">
+                                <strong class="text-white w-24 shrink-0">2차 계통 (백색)</strong>
+                                <span>열을 전달받아 끓어오른 <strong>순수한 수증기</strong>. 방사능이 없으며 터빈을 돌리기 위해 고압으로 뿜어져 나갑니다.</span>
+                            </li>
+                        </ul>
+                    </div>
+                </div>
+            `,
+            turbine: `
+                <div class="animate-fade-in h-full flex flex-col">
+                    <div class="mb-4">
+                        <span class="inline-block px-3 py-1 rounded-full bg-yellow-900/50 text-yellow-400 text-xs font-bold border border-yellow-800">Turbine & Generator</span>
+                        <h2 class="text-2xl font-extrabold text-white mt-2">터빈발전기 및 송전</h2>
+                        <p class="text-slate-300 text-sm leading-relaxed mt-2">
+                            증기발생기에서 넘어온 고압의 증기가 터빈 날개를 분당 1,800회전 이상의 고속으로 회전시킵니다. 터빈과 발전기는 하나의 축으로 연결되어 있어 <strong>전자기 유도</strong> 현상에 의해 전기에너지가 생산됩니다.
+                        </p>
+                    </div>
+                    <div class="bg-slate-800 p-5 rounded-xl border border-slate-700 mt-auto">
+                        <h3 class="text-sm font-bold text-slate-200 mb-2 flex items-center gap-2">
+                            <svg class="w-4 h-4 text-yellow-500" fill="currentColor" viewBox="0 0 20 20"><path d="M11.3 1.046A1 1 0 0112 2v5h4a1 1 0 01.82 1.573l-7 10A1 1 0 018 18v-5H4a1 1 0 01-.82-1.573l7-10a1 1 0 011.12-.38z"></path></svg>
+                            복수기 (Condenser) 구조
+                        </h3>
+                        <p class="text-xs text-slate-400">
+                            터빈을 돌리고 난 증기는 하단의 복수기에서 바닷물(해수)에 의해 급격히 냉각되어 다시 물로 변합니다. 이 물은 펌프를 통해 다시 증기발생기로 보내져 무한 순환합니다.
+                        </p>
+                    </div>
+                </div>
+            `
+        });
+
+        // --- 2. 입력 및 상태 업데이트 함수 ---
+        // UI에서 슬라이더 조작 시 호출됨
+        window.updateInput = function(type, value, reRenderPanel = false) {
+            value = parseInt(value);
+            if (type === 'rod') state.rodValue = value;
+            if (type === 'boron') state.boronValue = value;
+            
+            // 패널 내부에서 슬라이더를 움직일 때 레이블 텍스트 갱신을 위해 패널을 다시 그릴지 여부
+            // (퍼포먼스를 위해 DOM만 선택해서 업데이트하는 것이 좋으나, 간결함을 위해 HTML 덮어쓰기 사용)
+            if(reRenderPanel) {
+                renderCurrentPanel(false); // 애니메이션 없이 업데이트
+            } else if (state.currentView === 'initial') {
+                renderCurrentPanel(false); 
+            }
+        };
+
+        // 좌측 다이어그램 부품 클릭 시 패널 전환
+        window.handlePartClick = function(partId) {
+            state.currentView = partId;
+            
+            // 모든 파트 하이라이트 초기화
+            document.querySelectorAll('.interactive-part').forEach(el => el.classList.remove('active-part'));
+
+            // 클릭한 파트(있다면) 하이라이트 적용
+            if(partId !== 'initial' && document.getElementById(`part-${partId}`)) {
+                document.getElementById(`part-${partId}`).classList.add('active-part');
+            }
+
+            renderCurrentPanel(true);
+        };
+
+        // 우측 하단 패널 렌더링
+        function renderCurrentPanel(animate = true) {
+            const infoPanel = document.getElementById('info-content');
+            const html = getTemplates()[state.currentView];
+            
+            if (animate) {
+                infoPanel.style.opacity = '0';
+                setTimeout(() => {
+                    infoPanel.innerHTML = html;
+                    infoPanel.style.opacity = '1';
+                }, 150);
+            } else {
+                infoPanel.innerHTML = html;
+            }
+        }
+
+        // --- 3. 물리 엔진 (시뮬레이션 루프) ---
+        const canvas = document.getElementById('power-chart');
+        const ctx = canvas.getContext('2d');
+        let frameCount = 0;
+
+        function simulateLoop() {
+            // A. 목표 출력 계산 로직
+            // 제어봉: 반응도가 높고 즉각적 (가중치 0.6)
+            // 붕산농도: 장기적이고 전체적 (가중치 0.4)
+            // 두 값이 모두 100(인출+저농도)일 때 출력 100% (위험상태 가능)
+            const targetPower = (state.rodValue * 0.6) + (state.boronValue * 0.4);
+            
+            // B. 현재 출력 부드러운 전이 (Easing)
+            // 실제 원자로처럼 관성이 있도록 서서히 변함
+            state.currentPower += (targetPower - state.currentPower) * 0.015;
+
+            // 히스토리 업데이트 (차트용, 너무 빨리 그리지 않도록 속도 조절)
+            frameCount++;
+            if (frameCount % 2 === 0) {
+                state.history.push(state.currentPower);
+                state.history.shift();
+            }
+
+            // C. UI DOM 업데이트
+            updateVisuals();
+
+            // D. 차트 그리기
+            drawChart();
+
+            requestAnimationFrame(simulateLoop);
+        }
+
+        function updateVisuals() {
+            const currentP = Math.round(state.currentPower);
+            
+            // 1. 대시보드 텍스트 및 프로그레스 바 갱신
+            const powerDisplay = document.getElementById('power-display-value');
+            const progressBar = document.getElementById('power-progress-bar');
+            
+            if(powerDisplay.textContent != currentP) powerDisplay.textContent = currentP;
+            progressBar.style.width = `${state.currentPower}%`;
+            
+            // 출력에 따른 텍스트 색상 및 바 색상 경고 표출
+            if (state.currentPower >= 90) {
+                powerDisplay.className = "text-4xl font-extrabold text-red-500 font-mono transition-colors animate-pulse";
+                progressBar.className = "h-full w-full bg-red-600 transition-all duration-100 ease-linear shadow-[0_0_10px_rgba(220,38,38,0.8)]";
+            } else if (state.currentPower >= 70) {
+                powerDisplay.className = "text-4xl font-extrabold text-orange-400 font-mono transition-colors";
+                progressBar.className = "h-full bg-orange-500 transition-all duration-100 ease-linear";
+            } else {
+                powerDisplay.className = "text-4xl font-extrabold text-blue-400 font-mono transition-colors";
+                progressBar.className = "h-full bg-blue-500 transition-all duration-100 ease-linear";
+            }
+
+            // 2. SVG 제어봉 물리적 위치 갱신 (Rod Value에만 의존)
+            const rodsGroup = document.getElementById('control-rods-group');
+            const maxDrop = 220; // 0% 일때 삽입 깊이
+            const minDrop = 60;  // 100% 일때 인출 깊이
+            const currentDrop = maxDrop - ((state.rodValue / 100) * (maxDrop - minDrop));
+            rodsGroup.style.transform = `translateY(${currentDrop}px)`;
+
+            // 3. SVG 냉각재 색상 갱신 (Boron Value에 의존)
+            // 붕산이 짙을수록(boronValue가 0에 가까울수록) 탁한 파란색(녹/보라빛 추가), 
+            // 붕산이 없을수록(100) 맑은 파란색
+            const coolant = document.getElementById('coolant-fluid');
+            // 색상 보간 로직 간략화
+            const blueBase = 199; // #0284c7 기반
+            const g = Math.floor(132 - (100-state.boronValue)*0.8);
+            coolant.style.fill = `rgb(2, ${g}, ${blueBase})`;
+
+
+            // 4. SVG 코어 열 에너지(Glow) 시각화 (Current Power에 의존)
+            const rootStyle = document.documentElement.style;
+            const heatOpacity = (state.currentPower / 100) * 0.95;
+            rootStyle.setProperty('--heat-opacity', heatOpacity);
+
+            const speed = 4 - (state.currentPower / 100) * 3.5; // 4초 ~ 0.5초
+            rootStyle.setProperty('--heat-speed', `${Math.max(0.2, speed)}s`);
+            
+            const scaleMax = 1 + (state.currentPower / 100) * 0.2; 
+            rootStyle.setProperty('--heat-scale-max', scaleMax);
+
+            // 5. 새 애니메이션 속도 및 투명도 (흐름, 터빈, 전기)
+            if (state.currentPower < 5) {
+                // 출력이 거의 없을 때는 계통 순환 및 발전 정지
+                rootStyle.setProperty('--flow-speed', '9999s');
+                rootStyle.setProperty('--turbine-speed', '9999s');
+                rootStyle.setProperty('--elec-speed', '9999s');
+                rootStyle.setProperty('--elec-opacity', '0');
+                rootStyle.setProperty('--glow-radius', '0px');
+            } else {
+                // 출력에 비례하여 속도 증가 (숫자가 작을수록 빠름)
+                const fSpeed = 2 - (state.currentPower / 100) * 1.5; // 2s ~ 0.5s
+                const tSpeed = 2.5 - (state.currentPower / 100) * 2.3; // 2.5s ~ 0.2s
+                
+                rootStyle.setProperty('--flow-speed', `${Math.max(0.3, fSpeed)}s`);
+                rootStyle.setProperty('--turbine-speed', `${Math.max(0.1, tSpeed)}s`);
+                rootStyle.setProperty('--elec-speed', `${Math.max(0.1, tSpeed * 0.8)}s`);
+                
+                // 전력 공급 시각화 (전선 밝기 및 전구 반경 확대)
+                const powerRatio = state.currentPower / 100;
+                rootStyle.setProperty('--elec-opacity', Math.max(0.2, powerRatio).toString());
+                rootStyle.setProperty('--glow-radius', `${powerRatio * 25}px`);
+            }
+        }
+
+        function drawChart() {
+            // 캔버스 리사이징 (레티나 디스플레이 등 대응은 생략, 기본 구현)
+            const rect = canvas.parentElement.getBoundingClientRect();
+            canvas.width = rect.width;
+            canvas.height = rect.height;
+            const w = canvas.width;
+            const h = canvas.height;
+
+            ctx.clearRect(0, 0, w, h);
+
+            // 그리드 라인 (50%, 90% 위험선)
+            ctx.lineWidth = 1;
+            
+            // 50% 선
+            ctx.strokeStyle = 'rgba(51, 65, 85, 0.5)'; // slate-700
+            ctx.beginPath();
+            ctx.moveTo(0, h/2); ctx.lineTo(w, h/2);
+            ctx.stroke();
+            
+            // 90% 경고선
+            ctx.strokeStyle = 'rgba(239, 68, 68, 0.3)'; // red-500
+            ctx.beginPath();
+            ctx.moveTo(0, h * 0.1); ctx.lineTo(w, h * 0.1);
+            ctx.stroke();
+
+            // 차트 라인 그리기
+            ctx.beginPath();
+            const step = w / (state.history.length - 1);
+            
+            for(let i=0; i<state.history.length; i++) {
+                const x = i * step;
+                // 패딩을 살짝 주어 100%일때도 선이 보이게
+                const pad = 5;
+                const innerH = h - pad*2;
+                const y = h - pad - (state.history[i] / 100) * innerH;
+                
+                if(i===0) ctx.moveTo(x, y);
+                else ctx.lineTo(x, y);
+            }
+
+            // 출력 값에 따른 차트 선 색상 결정
+            let lineColor = '#3b82f6'; // blue-500
+            if(state.currentPower >= 90) lineColor = '#ef4444'; // red-500
+            else if(state.currentPower >= 70) lineColor = '#f97316'; // orange-500
+            
+            ctx.strokeStyle = lineColor;
+            ctx.lineWidth = 2.5;
+            ctx.stroke();
+
+            // 아래 영역 그라데이션 채우기
+            ctx.lineTo(w, h);
+            ctx.lineTo(0, h);
+            
+            let gradient = ctx.createLinearGradient(0, 0, 0, h);
+            if(state.currentPower >= 90) {
+                gradient.addColorStop(0, 'rgba(239, 68, 68, 0.4)');
+                gradient.addColorStop(1, 'rgba(239, 68, 68, 0.0)');
+            } else {
+                gradient.addColorStop(0, 'rgba(59, 130, 246, 0.4)');
+                gradient.addColorStop(1, 'rgba(59, 130, 246, 0.0)');
+            }
+            
+            ctx.fillStyle = gradient;
+            ctx.fill();
+        }
+
+        // --- 4. 초기화 ---
+        window.onload = () => {
+            renderCurrentPanel(false);
+            simulateLoop(); // 물리 루프 시작
+        };
+    </script>
+</body>
+</html>
